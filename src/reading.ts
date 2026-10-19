@@ -319,6 +319,50 @@ export function modeNoticeText(mode: TimeMode): string {
 }
 
 /**
+ * Model-facing notice that the **user** started or deleted a counter from the GUI card.
+ *
+ * The model is told because the counter set is part of its context: one that appears or
+ * vanishes without explanation looks like the plugin misbehaving. This is deliberately the
+ * *only* GUI counter action — no pause, no edit — so the model never has to reason about a
+ * counter whose baseline moved behind its back.
+ *
+ * @param action - `start` or `delete`.
+ * @param name - the counter's name.
+ * @param startedAt - the new baseline, when the action started one.
+ * @param timeZone - the session's display zone.
+ * @returns the notice body, without the `<system-reminder>` framing.
+ */
+export function counterChangeNoticeText(action: string, name: string, startedAt: number | undefined, timeZone: string, inject: boolean): string {
+  if (action === 'start') {
+    return `[counters] The user started "${name}" from the session header`
+      + `${startedAt === undefined ? '' : ` at ${formatTimestamp(startedAt, timeZone)}`}`
+      + `${inject ? '; it now joins this session\'s readings.' : '; it stays out of your readings.'}`
+  }
+  return `[counters] The user removed "${name}" from the session header; it is no longer part of this session's readings.`
+}
+
+/**
+ * Model-facing notice that the **user** started or cancelled a countdown from the GUI card.
+ *
+ * Same reason as {@link counterChangeNoticeText}, plus one of its own: a countdown the user
+ * cancelled will never fire, and a model that still expects the reminder would wait for
+ * something that is not coming.
+ *
+ * @param action - `start` or `cancel`.
+ * @param name - the countdown's name.
+ * @param firesAt - the resolved instant, when the action started one.
+ * @param timeZone - the session's display zone.
+ * @returns the notice body, without the `<system-reminder>` framing.
+ */
+export function countdownChangeNoticeText(action: string, name: string, firesAt: number | undefined, timeZone: string): string {
+  if (action === 'start') {
+    return `[countdowns] The user set "${name}" from the session header`
+      + `${firesAt === undefined ? '' : `, due at ${formatTimestamp(firesAt, timeZone)}`}; it wakes this session when it comes due.`
+  }
+  return `[countdowns] The user cancelled "${name}" from the session header; it will not fire.`
+}
+
+/**
  * Model-facing notice that a counter changed in a related Session.
  *
  * It is delivered to the Sessions a counter reaches or just left, so it states

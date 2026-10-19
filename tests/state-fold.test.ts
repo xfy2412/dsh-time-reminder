@@ -128,6 +128,63 @@ test('an unreadable schedule in the log keeps the old one instead of failing the
   assert.equal(state.cron, '0 0 * * *', 'the unparseable expression is ignored')
 })
 
+/** One GUI counter/countdown edit: the message carries the tool's own argument record. */
+const guiEdit = (time: number, field: 'counterSpec' | 'countdownSpec', args: Record<string, unknown>): SessionEventLike => ({
+  type: 'user/message',
+  time,
+  data: {
+    role: 'user',
+    content: [{ type: 'text', text: `<system-reminder>[gui] ${field}</system-reminder>` }],
+    source: { kind: 'dsh-time-reminder', form: 'notice', [field]: args },
+  },
+})
+
+test('a GUI counter start lands on the message time and never dates the reading baselines', () => {
+  const state = fold([
+    reading(1_000),
+    guiEdit(9_000, 'counterSpec', { action: 'start', name: 'review', inject: false }),
+  ])
+  const counter = state.counters.find((entry) => entry.name === 'review')
+  assert.equal(counter?.startedAt, 9_000, 'the message time is the baseline, so a replay matches')
+  assert.equal(state.lastInjectionAt, 1_000, 'a GUI edit is not a reading')
+})
+
+test('a GUI counter remove drops it and leaves the rest alone', () => {
+  const state = fold([
+    guiEdit(1_000, 'counterSpec', { action: 'start', name: 'a' }),
+    guiEdit(2_000, 'counterSpec', { action: 'start', name: 'b' }),
+    guiEdit(3_000, 'counterSpec', { action: 'remove', name: 'a' }),
+  ])
+  assert.deepEqual(state.counters.map((entry) => entry.name), ['b'])
+})
+
+test('the tools\' own vocabulary is what the GUI must speak', () => {
+  // `delete` is not a counter action; the shared validation is what turns that into "no
+  // change" instead of a corrupt counter set.
+  const state = fold([
+    guiEdit(1_000, 'counterSpec', { action: 'start', name: 'a' }),
+    guiEdit(2_000, 'counterSpec', { action: 'delete', name: 'a' }),
+  ])
+  assert.deepEqual(state.counters.map((entry) => entry.name), ['a'], 'an unknown action changes nothing')
+})
+
+test('a GUI countdown start resolves its instant from the message time, and cancel drops it', () => {
+  const started = fold([guiEdit(10_000, 'countdownSpec', { action: 'start', name: 'coffee', in: '15m' })])
+  assert.equal(started.countdowns[0]?.firesAt, 10_000 + 15 * 60_000)
+  assert.equal(started.countdowns[0]?.onFire, 'wake', 'the default onFire applies as it does for the tool')
+  const cancelled = applySessionEvent(started, guiEdit(20_000, 'countdownSpec', { action: 'cancel', name: 'coffee' }), ZONE)
+  assert.deepEqual(cancelled.countdowns, [])
+})
+
+test('an invalid GUI record is ignored rather than failing the fold', () => {
+  const state = fold([
+    reading(1_000),
+    guiEdit(2_000, 'countdownSpec', { action: 'start', name: 'bad', in: 'whenever' }),
+  ])
+  assert.deepEqual(state.countdowns, [])
+  assert.equal(state.lastInjectionAt, 1_000, 'and it still is not a reading')
+})
+
 test('a successful time_mode call commits its mode and schedule', () => {
   const state = fold([
     call(1, 100, 'time_mode', { mode: 'turn' }),

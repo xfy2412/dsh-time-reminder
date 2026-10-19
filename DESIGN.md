@@ -135,7 +135,8 @@ API 无法给事件打 `ignorable` 标记（`Session.append()` 只接受 `surfac
 | `mode` / `cron` | `tool/call` name=`time_mode` | 等配对的 `tool/result` 报告成功才采纳；参数非法则不采纳（工具当时也报错） |
 | `mode`（用户改的） | `user/message`（`source.mode`，可带 `source.cron`） | GUI 卡片点的那一下：宿主发一条本插件来源的消息，折叠按 `mode` **字段**识别（`form` 是 harness 固定联合，塞不进自定义值 ⇒ 与倒计时通知同一套：字段才是判据）。计划的编辑走同一个字段对（`mode` + 可选 `cron`），与 `time_mode` 工具的参数形状一致。**它不算读数**——`mode` 分支排在读数分支之前，且只要带了这个字段就永不落进读数分支（值坏了也一样），否则切模式会把你要的读数吃掉。日志里的非法表达式**忽略并保留旧计划**（折叠绝不能因为一个坏字段判死整个会话；HTTP 路由在写入前就拒绝了它） |
 | `counters` | `tool/call` name=`time_counter` | 同上；新基准 = 该 `tool/call` 的 `time` |
-| `countdowns` | `tool/call` name=`time_countdown` | 同上；触发时刻按配置时区从调用时刻算出（`in` 加时长 / `at` 取下一次钟点） |
+| `counters`（用户改的） | `user/message`（`source.counterSpec`） | 头部卡片的计时器块：消息带的是 **`time_counter` 的参数记录本身**（`{ action, name, note?, inject? }`），折叠直接调 `counterChange(state, args, event.time)` ⇒ **校验只有一处**、新基准 = 该消息的 `time`（重放落在同一瞬）。**动作词以工具为准**：删除是 `remove` 而非 `delete`（实测踩过：写 `delete` 的表现是"什么都没发生"——`counterChange` 抛错被容错吞掉，状态不受损 ✔） |
+| `countdowns`（用户改的） | `user/message`（`source.countdownSpec`） | 头部卡片的倒计时块：同样是 `time_countdown` 的参数记录（`{ action, name, in?, at?, onFire?, note? }`），折叠调 `countdownChange(state, args, event.time, zone)` ⇒ **触发时刻由该消息的时间重算**，日志里不必存绝对瞬时也能重放一致；动作词 `start` / `cancel`。两条 GUI 分支都**不算读数**，坏记录一律忽略 |
 | 倒计时"已触发" | `user/message`（`source.countdown`） | 插件自己投出的那条触发通知；`snooze` 会清掉该标记 |
 | `lastInjectionAt` / `lastTurnInjectionAt` | `user/message`（`source.kind = dsh-time-reminder`） | 就是插件自己注入的那条读数 |
 | `lastMessageAt` | `assistant/message` / `tool/result` | 步 1 的间隔基准 |

@@ -1,6 +1,6 @@
 {
   "name": "dsh-time-reminder",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "DSH 插件：可调精度的时钟上下文（off/cron/turn/fine）+ 会话内计时器（可见性可跨父子代理） + 跨重启可用倒计时器",
   "keywords": [
     "dsh",
@@ -52,12 +52,12 @@
   },
   "peerDependencies": {
     "@deepseek-ai/cordis": "~4.0.4",
-    "@deepseek-ai/dsh-agent": ">=0.2.0-rc.2 <0.2.1-0",
-    "@deepseek-ai/dsh-host-webserver": ">=0.2.0-rc.2 <0.2.1-0",
-    "@deepseek-ai/dsh-llm": ">=0.2.0-rc.2 <0.2.1-0",
-    "@deepseek-ai/dsh-session": ">=0.2.0-rc.2 <0.2.1-0",
-    "@deepseek-ai/dsh-session-projection": ">=0.2.0-rc.2 <0.2.1-0",
-    "@deepseek-ai/dsh-tools": ">=0.2.0-rc.2 <0.2.1-0"
+    "@deepseek-ai/dsh-agent": ">=0.2.0-rc.2 <0.2.2-0 || >=0.2.1-rc.2 <0.2.2-0",
+    "@deepseek-ai/dsh-host-webserver": ">=0.2.0-rc.2 <0.2.2-0 || >=0.2.1-rc.2 <0.2.2-0",
+    "@deepseek-ai/dsh-llm": ">=0.2.0-rc.2 <0.2.2-0 || >=0.2.1-rc.2 <0.2.2-0",
+    "@deepseek-ai/dsh-session": ">=0.2.0-rc.2 <0.2.2-0 || >=0.2.1-rc.2 <0.2.2-0",
+    "@deepseek-ai/dsh-session-projection": ">=0.2.0-rc.2 <0.2.2-0 || >=0.2.1-rc.2 <0.2.2-0",
+    "@deepseek-ai/dsh-tools": ">=0.2.0-rc.2 <0.2.2-0 || >=0.2.1-rc.2 <0.2.2-0"
   },
   "peerDependenciesMeta": {
     "@deepseek-ai/cordis": {
@@ -84,20 +84,20 @@
   },
   "dependencies": {
     "@deepseek-ai/schemastery": "~3.18.4",
-    "zod": "^4.4.3"
+    "zod": "4.4.3"
   },
   "engines": {
     "node": ">=24"
   },
   "license": "MIT",
   "devDependencies": {
-    "@deepseek-ai/cordis": "~4.0.4",
-    "@deepseek-ai/dsh-agent": "0.2.0-rc.2",
-    "@deepseek-ai/dsh-host-webserver": "0.2.0-rc.2",
-    "@deepseek-ai/dsh-llm": "0.2.0-rc.2",
-    "@deepseek-ai/dsh-session": "0.2.0-rc.2",
-    "@deepseek-ai/dsh-session-projection": "0.2.0-rc.2",
-    "@deepseek-ai/dsh-tools": "0.2.0-rc.2",
+    "@deepseek-ai/cordis": "~4.0.5",
+    "@deepseek-ai/dsh-agent": "0.2.1-rc.2",
+    "@deepseek-ai/dsh-host-webserver": "0.2.1-rc.2",
+    "@deepseek-ai/dsh-llm": "0.2.1-rc.2",
+    "@deepseek-ai/dsh-session": "0.2.1-rc.2",
+    "@deepseek-ai/dsh-session-projection": "0.2.1-rc.2",
+    "@deepseek-ai/dsh-tools": "0.2.1-rc.2",
     "@types/node": "^26.6.4",
     "typescript": "^7.0.2"
   }

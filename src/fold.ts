@@ -113,6 +113,25 @@ export const MODE_SOURCE_FIELD = 'mode'
 export const SCHEDULE_SOURCE_FIELD = 'cron'
 
 /**
+ * Property a GUI message carries when the user started or deleted a **counter**.
+ *
+ * The value is the `time_counter` argument record itself (`{ action, name, note?, inject? }`),
+ * so the fold applies it through {@link counterChange} — the same function and therefore the
+ * same validation the tool uses. A new counter's baseline is the message's own `time`, which
+ * makes a replay land on the same instant.
+ */
+export const COUNTER_SOURCE_FIELD = 'counterSpec'
+
+/**
+ * Property a GUI message carries when the user started or cancelled a **countdown**.
+ *
+ * Like {@link COUNTER_SOURCE_FIELD} it carries the tool's argument record
+ * (`{ action, name, in?, at?, onFire?, note? }`), so the instant is recomputed from this
+ * message's time by the same {@link countdownChange} the tool call goes through.
+ */
+export const COUNTDOWN_SPEC_SOURCE_FIELD = 'countdownSpec'
+
+/**
  * Whether a value names one of the four injection modes.
  * @param value - value to test, of any type.
  * @returns true when the value is a valid mode.
@@ -471,7 +490,7 @@ export function applySessionEvent(state: TimeReminderState, event: SessionEventL
     case 'tool/result':
       return foldToolResult(state, event, timeZone)
     case 'user/message':
-      return foldUserMessage(state, event)
+      return foldUserMessage(state, event, timeZone)
     case 'assistant/message':
       return state.lastMessageAt === event.time ? state : { ...state, lastMessageAt: event.time }
     case 'turn/start':
@@ -495,7 +514,7 @@ export function applySessionEvent(state: TimeReminderState, event: SessionEventL
  * silently reset the Session's schedule — and neither may a mode change, which would
  * spend the reading the user just asked for.
  */
-function foldUserMessage(state: TimeReminderState, event: SessionEventLike): TimeReminderState {
+function foldUserMessage(state: TimeReminderState, event: SessionEventLike, timeZone: string): TimeReminderState {
   const source = asRecord(asRecord(event.data)?.source)
   if (source?.kind !== PLUGIN_NAME) return state
   const countdown = source[COUNTDOWN_SOURCE_FIELD]
@@ -508,9 +527,38 @@ function foldUserMessage(state: TimeReminderState, event: SessionEventLike): Tim
   if (requested !== undefined) {
     return withRequestedSchedule(state, requested, source[SCHEDULE_SOURCE_FIELD])
   }
+  // GUI counter and countdown edits carry the tool's own argument record, so they are
+  // applied by the same pure functions — one validation path, one set of semantics.
+  const counterSpec = asRecord(source[COUNTER_SOURCE_FIELD])
+  if (counterSpec !== undefined) return applyGuiChange(state, counterSpec, event.time, 'counter', timeZone)
+  const countdownSpec = asRecord(source[COUNTDOWN_SPEC_SOURCE_FIELD])
+  if (countdownSpec !== undefined) return applyGuiChange(state, countdownSpec, event.time, 'countdown', timeZone)
   return source.form === READING_FORM
     ? { ...state, lastInjectionAt: event.time, lastTurnInjectionAt: event.time }
     : state
+}
+
+/**
+ * Apply one GUI counter or countdown edit from its logged argument record.
+ *
+ * Tolerant like the other log-derived branches: a record the tool would have rejected is
+ * ignored rather than allowed to fail the whole Session. The zone is the configured one,
+ * matching how the tool's own fold resolves `at`.
+ *
+ * @param state - state before the message.
+ * @param args - the `time_counter` / `time_countdown` argument record the route logged.
+ * @param at - the message's own instant, used as a new counter's baseline.
+ * @param which - which of the two records this is.
+ * @returns the state after the change, or the state unchanged when the record is invalid.
+ */
+function applyGuiChange(state: TimeReminderState, args: ToolArgs, at: number, which: 'counter' | 'countdown', timeZone: string): TimeReminderState {
+  try {
+    return which === 'counter'
+      ? counterChange(state, args, at).state
+      : countdownChange(state, args, at, timeZone).state
+  } catch {
+    return state
+  }
 }
 
 /** Record one of this plugin's tool calls until its result decides whether it commits. */

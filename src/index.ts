@@ -37,7 +37,9 @@ import type {} from '@deepseek-ai/dsh-session-projection/types'
 import type {} from '@deepseek-ai/dsh-session'
 import {
   canonicalTimeZone,
+  countdownChangeNoticeText,
   countdownNoticeText,
+  counterChangeNoticeText,
   counterNoticeText,
   cronDue,
   describeMode,
@@ -66,7 +68,9 @@ import {
   initialState,
   isTimeMode,
   timeModeChange,
+  COUNTDOWN_SPEC_SOURCE_FIELD,
   COUNTDOWN_SOURCE_FIELD,
+  COUNTER_SOURCE_FIELD,
   MODE_SOURCE_FIELD,
   PLUGIN_NAME,
   PUSH_FORM,
@@ -123,6 +127,21 @@ interface TimeReminderMessageSource {
    * The same pairing the `time_mode` tool takes: a mode plus an optional expression.
    */
   readonly cron?: string
+  /**
+   * `time_counter` argument record the user submitted from the GUI card.
+   *
+   * The record is the tool's own shape (`{ action, name, note?, inject? }`), so the fold
+   * applies it through the same pure function the tool call goes through.
+   */
+  readonly counterSpec?: Record<string, unknown>
+  /**
+   * `time_countdown` argument record the user submitted from the GUI card.
+   *
+   * Same idea as {@link TimeReminderMessageSource.counterSpec}; carrying the arguments
+   * rather than a resolved instant keeps the countdown replay-stable, because the fold
+   * recomputes the instant from this message's own time.
+   */
+  readonly countdownSpec?: Record<string, unknown>
 }
 
 declare module '@deepseek-ai/dsh-llm' {
@@ -864,6 +883,104 @@ export function apply(ctx: Context, config: Config): void {
     return parsed as Record<string, unknown>
   }
 
+  /** The live Agent for one Session, or a ready-made error response. */
+  const liveAgent = (sessionId: string): { agent?: { inject(message: ReturnType<typeof createUserMessage>): void }; error?: { status: number; body: unknown } } => {
+    if (sessionId === '') {
+      return { error: { status: 400, body: { ok: false, error: { code: 'bad-session', message: 'sessionId is required' } } } }
+    }
+    const agent = ctx.agents.get(sessionId as never)
+    if (agent === undefined) {
+      // Resuming a cold Session for a header click would start a turn's worth of work; the
+      // card only exists on a Session the user is looking at.
+      return { error: { status: 409, body: { ok: false, error: { code: 'not-live', message: 'that session is not live; open it first' } } } }
+    }
+    return { agent: agent as unknown as { inject(message: ReturnType<typeof createUserMessage>): void } }
+  }
+
+  /**
+   * Apply one GUI counter/countdown edit, then log it as a message from this plugin.
+   *
+   * Validation, instant resolution and the resulting record all come from the same pure
+   * functions the tools use (`counterChange` / `countdownChange`), so the card cannot accept
+   * anything the tool would reject, and a replay of the logged message reaches the same
+   * state. Timers are re-armed here as well, so a countdown created from the card fires on
+   * time instead of waiting for the Session's next step.
+   *
+   * @param sessionId - Session the card belongs to.
+   * @param agent - that Session's live Agent, the delivery target.
+   * @param kind - which of the two records this edit carries.
+   * @param args - the tool-shaped argument record.
+   * @returns the HTTP status and body to answer with.
+   */
+  const applyGuiEdit = (
+    sessionId: string,
+    agent: { inject(message: ReturnType<typeof createUserMessage>): void },
+    kind: 'counter' | 'countdown',
+    args: Record<string, unknown>,
+  ): { status: number; body: unknown } => {
+    const now = Date.now()
+    const timeZone = displayZone([])
+    const base = stateOfId(sessionId) ?? initialState(defaultMode, configuredCron)
+    let next: TimeReminderState
+    let reschedule = false
+    try {
+      if (kind === 'counter') {
+        next = counterChange(base, args, now).state
+      } else {
+        const change = countdownChange(base, args, now, timeZone)
+        next = change.state
+        reschedule = change.reschedule
+      }
+    } catch (error: unknown) {
+      return {
+        status: 400,
+        body: { ok: false, error: { code: 'bad-args', message: error instanceof Error ? error.message : String(error) } },
+      }
+    }
+    const name = typeof args.name === 'string' ? args.name : ''
+    const action = String(args.action ?? 'start')
+    // The tools' own vocabulary: a counter is `remove`d, a countdown is `cancel`led.
+    const removed = action === 'remove' || action === 'cancel'
+    const record = kind === 'counter'
+      ? next.counters.find((counter) => counter.name === name)
+      : next.countdowns.find((countdown) => countdown.name === name)
+    const text = kind === 'counter'
+      ? counterChangeNoticeText(
+        action,
+        name,
+        removed ? undefined : (record as { startedAt?: number } | undefined)?.startedAt,
+        timeZone,
+        (record as { inject?: boolean } | undefined)?.inject === true,
+      )
+      : countdownChangeNoticeText(action, name, removed ? undefined : (record as { firesAt?: number } | undefined)?.firesAt, timeZone)
+    agent.inject(createUserMessage({
+      content: [{ type: 'text', text: systemReminderBlock(text) }],
+      source: {
+        kind: PLUGIN_NAME,
+        form: READING_FORM,
+        ...kind === 'counter' ? { [COUNTER_SOURCE_FIELD]: args } : { [COUNTDOWN_SPEC_SOURCE_FIELD]: args },
+        summary: kind === 'counter'
+          ? `counter ${action} · ${name}`
+          : `countdown ${action} · ${name}`,
+      },
+    }))
+    if (reschedule) {
+      // Arm (or forget) the timer now; the fold will confirm the same record at the next step.
+      syncTimers(sessionId, next)
+      syncRows(sessionId, next)
+    }
+    debug('gui.edit', { sessionId, kind, action, name })
+    return {
+      status: 200,
+      body: {
+        ok: true,
+        value: removed
+          ? { kind, action, name, removed: true }
+          : { kind, action, name, removed: false, record },
+      },
+    }
+  }
+
   /** Answer one browser-half request. Loopback only, and every failure carries a reason. */
   const handleApi = async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
     const host = String(req.headers.host ?? '')
@@ -879,6 +996,8 @@ export function apply(ctx: Context, config: Config): void {
       if (req.method === 'GET' && path === `${API_PREFIX}/state`) {
         const sessionId = url.searchParams.get('sessionId') ?? ''
         const resolved = shownSchedule(sessionId)
+        const folded = stateOfId(sessionId)
+        const at = Date.now()
         respond(res, 200, {
           ok: true,
           value: {
@@ -889,8 +1008,51 @@ export function apply(ctx: Context, config: Config): void {
             live: ctx.agents.get(sessionId as never) !== undefined,
             timeZone: displayZone([]),
             effect: describeMode(resolved.mode),
+            // The card renders these directly: counters tick locally from `startedAt`, and a
+            // countdown's ring needs both ends of its interval, which is why `setAt` is here.
+            counters: (folded?.counters ?? []).map((counter) => ({
+              name: counter.name,
+              startedAt: counter.startedAt,
+              elapsedMs: at - counter.startedAt,
+              inject: counter.inject,
+              ...counter.note === undefined ? {} : { note: counter.note },
+            })),
+            countdowns: (folded?.countdowns ?? [])
+              .filter((countdown) => countdown.firedAt === undefined)
+              .map((countdown) => ({
+                name: countdown.name,
+                firesAt: countdown.firesAt,
+                setAt: countdown.setAt,
+                remainingMs: countdown.firesAt - at,
+                onFire: countdown.onFire,
+                ...countdown.note === undefined ? {} : { note: countdown.note },
+              })),
           },
         })
+        return
+      }
+      // GUI counter / countdown edits: one route per action, all validated by the tools' own
+      // pure functions inside `applyGuiEdit`.
+      if (req.method === 'POST' && (path === `${API_PREFIX}/counter` || path === `${API_PREFIX}/countdown`)) {
+        const body = await readJson(req)
+        const sessionId = typeof body.sessionId === 'string' ? body.sessionId : ''
+        const forCounter = path === `${API_PREFIX}/counter`
+        const action = body.action
+        const wanted = forCounter ? ['start', 'remove'] : ['start', 'cancel']
+        if (typeof action !== 'string' || !wanted.includes(action)) {
+          respond(res, 400, {
+            ok: false,
+            error: { code: 'bad-action', message: `action must be ${wanted.join(' or ')}` },
+          })
+          return
+        }
+        const live = liveAgent(sessionId)
+        if (live.agent === undefined) {
+          respond(res, live.error?.status ?? 409, live.error?.body ?? { ok: false, error: { code: 'not-live', message: 'no live session' } })
+          return
+        }
+        const result = applyGuiEdit(sessionId, live.agent, forCounter ? 'counter' : 'countdown', { ...body, sessionId: undefined, action })
+        respond(res, result.status, result.body)
         return
       }
       if (req.method === 'POST' && path === `${API_PREFIX}/mode`) {
